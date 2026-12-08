@@ -141,7 +141,7 @@ input[type="file"]{width:100%;color:var(--mute)}
 // =========================================================================
 // PASTE YOUR SUPABASE URL & ANON KEY HERE (from Supabase > Settings > Data API)
 // =========================================================================
-var SUPABASE_URL = "https://iydaqeqwffkozshkfqed.supabase.co/rest/v1/";
+var SUPABASE_URL = "https://iydaqeqwffkozshkfqed.supabase.co";
 var SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml5ZGFxZXF3ZmZrb3pzaGtmcWVkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MzUzNTYsImV4cCI6MjExMjMxMTM1Nn0.FtIF9zhrJbVcdW25aCwktgoBcHIJ5ItZsYlsT1QVEz8";
 
 function $(id) {
