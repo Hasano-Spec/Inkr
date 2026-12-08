@@ -37,10 +37,10 @@ main{max-width:1200px;margin:auto;padding:12px clamp(16px,4vw,48px) 80px}
 .card:hover{border-color:var(--ink)}
 .card img{display:block;width:100%;height:auto}
 .card.locked img{filter:blur(18px) brightness(.55);transform:scale(1.06)}
-.imgw{overflow:hidden;position:relative}
+.imgw{overflow:hidden;position:relative;display:block}
 .lock{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font-weight:600;font-size:14px}
 .lock svg{display:block;margin:0 auto 6px}
-.meta{padding:12px 14px}
+.meta{padding:12px 14px;display:block}
 .meta b{display:block;font-weight:600}
 .meta small{color:var(--mute)}
 .tag{position:absolute;top:10px;left:10px;font-size:12px;background:rgba(11,12,17,.75);padding:2px 10px;border-radius:999px;border:1px solid var(--line)}
@@ -230,8 +230,7 @@ function openItem(id) {
 }
 $("vClose").onclick = function () { $("viewDlg").close(); };
 $("delBtn").onclick = function () {
-  if (!current || !window.confirm) return;
-  // alert/confirm are blocked in published pages, so delete directly
+  if (!current) return;
   uploads = uploads.filter(function (i) { return i.id !== current.id; });
   store.set("inkr.items", uploads);
   $("viewDlg").close(); paint();
