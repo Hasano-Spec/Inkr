@@ -7,6 +7,7 @@
 <meta name="claude:search" content="Inkr is a gallery website for sharing human-made art. Visitors browse illustrations and manga from independent artists, create an account, sign in and upload their own work. Dark theme with a purple-pink accent, similar to an art portfolio community.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;600;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
 <style>
 :root{color-scheme:dark;--bg:#0b0c11;--panel:#14161e;--line:#262a37;--text:#eceef5;--mute:#8b90a3;--ink:#a094ff;--ink2:#ff7ab8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box}
@@ -62,14 +63,15 @@ input[type=file]{width:100%;color:var(--mute)}
 .pages img{display:block;width:100%;margin:0 0 6px;border-radius:8px}
 .viewhead{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
 .link{background:none;border:0;color:var(--ink);padding:0;text-decoration:underline}
-.sync{font-size:12px;color:var(--mute);padding:2px 8px;border:1px solid var(--line);border-radius:999px}
+.sync{font-size:12px;color:#6ee7b7;padding:2px 10px;border:1px solid rgba(110,231,183,.3);border-radius:999px;display:inline-flex;align-items:center;gap:6px}
+.sync::before{content:"";width:7px;height:7px;border-radius:50%;background:#6ee7b7}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <header>
   <div class="logo"><i></i>Inkr</div>
-  <span class="sync" id="syncBadge" title="Shared gallery status">Live</span>
+  <span class="sync" id="syncBadge">Global Sync</span>
   <div class="sp"></div>
   <span class="who" id="who"></span>
   <button class="btn pri" id="upBtn" type="button" hidden>Upload</button>
@@ -131,19 +133,29 @@ const $ = (id) => document.getElementById(id);
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ESC[c]);
 
-// Local cache so accounts & sessions ALWAYS save immediately
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
 };
 
-// Shared cloud bucket (zero-config REST store) so all visitors see each other's accounts & uploads
-const CLOUD_URL = "https://kvdb.io/A2k9xP7mQ4vL8nR3wT6yB1/inkr_shared_v1";
+// Connect to public Gun.js relay network so artworks and accounts sync across ALL devices & browsers
+const gun = Gun({
+  peers: [
+    "https://gun-manhattan.herokuapp.com/gun",
+    "https://peer.wallie.io/gun",
+    "https://relay.peer.ooo/gun",
+    "https://gun-us.herokuapp.com/gun"
+  ]
+});
+const appNode = gun.get("inkr_global_gallery_v2");
+const usersNode = appNode.get("users");
+const worksNode = appNode.get("works");
 
-let dbState = {
-  users: store.get("inkr.users", {}),
-  items: store.get("inkr.items", [])
-};
+let usersMap = store.get("inkr.users", {});
+let itemsMap = new Map();
+(store.get("inkr.items", []) || []).forEach((it) => { if (it && it.id) itemsMap.set(it.id, it); });
+let deletedSet = new Set(store.get("inkr.deleted", []));
+
 let session = store.get("inkr.session", null);
 let filter = "all";
 let authMode = "in";
@@ -155,65 +167,59 @@ async function hash(t) {
   return Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
-function saveLocal() {
-  store.set("inkr.users", dbState.users);
-  store.set("inkr.items", dbState.items);
+function persistLocal() {
+  store.set("inkr.users", usersMap);
+  const arr = Array.from(itemsMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  store.set("inkr.items", arr);
 }
 
-// Pull latest shared users + artworks from cloud and merge with local data
-async function pullCloud() {
+// Re-broadcast locally cached items & users when connecting so every peer receives them
+function rebroadcastLocal() {
+  Object.keys(usersMap).forEach((email) => {
+    usersNode.get(btoa(email)).put({ email, h: usersMap[email].h, createdAt: usersMap[email].createdAt || Date.now() });
+  });
+  itemsMap.forEach((it) => {
+    if (!deletedSet.has(it.id)) {
+      worksNode.get(it.id).put({ payload: JSON.stringify(it) });
+    }
+  });
+}
+
+// Listen in real time for users created on ANY device
+usersNode.map().on((data, key) => {
+  if (!data || !data.email || !data.h) return;
+  const email = String(data.email).toLowerCase();
+  if (!usersMap[email]) {
+    usersMap[email] = { h: data.h, createdAt: data.createdAt || Date.now() };
+    store.set("inkr.users", usersMap);
+  }
+});
+
+// Listen in real time for artworks uploaded or deleted on ANY device
+worksNode.map().on((data, id) => {
+  if (!data) return;
+  if (data.deleted) {
+    deletedSet.add(id);
+    store.set("inkr.deleted", Array.from(deletedSet));
+    if (itemsMap.delete(id)) {
+      persistLocal();
+      paint();
+    }
+    return;
+  }
+  if (!data.payload || deletedSet.has(id)) return;
   try {
-    const res = await fetch(CLOUD_URL, { cache: "no-store" });
-    if (res.ok) {
-      const remote = await res.json();
-      if (remote && typeof remote === "object") {
-        // Merge accounts so nobody loses a newly created account
-        dbState.users = Object.assign({}, remote.users || {}, dbState.users);
-        // Merge artworks by ID (preserving order, newest first)
-        const map = new Map();
-        (remote.items || []).forEach((it) => map.set(it.id, it));
-        (dbState.items || []).forEach((it) => {
-          if (!map.has(it.id)) map.set(it.id, it);
-        });
-        dbState.items = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        saveLocal();
-        $("syncBadge").textContent = "Live";
+    const it = JSON.parse(data.payload);
+    if (it && it.id && Array.isArray(it.pages) && it.pages.length) {
+      const existing = itemsMap.get(it.id);
+      if (!existing || existing.createdAt !== it.createdAt) {
+        itemsMap.set(it.id, it);
+        persistLocal();
         paint();
       }
     }
-  } catch {
-    $("syncBadge").textContent = "Local";
-  }
-}
-
-// Push updated users + artworks to shared cloud
-async function pushCloud() {
-  saveLocal();
-  try {
-    // Re-fetch latest before writing so we don't overwrite another user's concurrent upload
-    const latestRes = await fetch(CLOUD_URL, { cache: "no-store" });
-    if (latestRes.ok) {
-      const remote = await latestRes.json();
-      if (remote && typeof remote === "object") {
-        dbState.users = Object.assign({}, remote.users || {}, dbState.users);
-        const deletedIds = new Set(store.get("inkr.deleted", []));
-        const map = new Map();
-        (remote.items || []).forEach((it) => { if (!deletedIds.has(it.id)) map.set(it.id, it); });
-        (dbState.items || []).forEach((it) => { if (!deletedIds.has(it.id)) map.set(it.id, it); });
-        dbState.items = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        saveLocal();
-      }
-    }
-    const putRes = await fetch(CLOUD_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(dbState)
-    });
-    $("syncBadge").textContent = putRes.ok ? "Live" : "Local";
-  } catch {
-    $("syncBadge").textContent = "Local";
-  }
-}
+  } catch {}
+});
 
 // --- Authentication ---
 function setAuthMode(m) {
@@ -232,6 +238,25 @@ function openAuth(m) {
 $("authSwap").onclick = () => setAuthMode(authMode === "in" ? "up" : "in");
 $("authCancel").onclick = () => $("authDlg").close();
 
+function fetchRemoteUser(email) {
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => { if (!done) { done = true; resolve(usersMap[email] || null); } }, 1200);
+    usersNode.get(btoa(email)).once((data) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (data && data.h) {
+        usersMap[email] = { h: data.h, createdAt: data.createdAt || Date.now() };
+        store.set("inkr.users", usersMap);
+        resolve(usersMap[email]);
+      } else {
+        resolve(usersMap[email] || null);
+      }
+    });
+  });
+}
+
 $("authForm").onsubmit = async (e) => {
   e.preventDefault();
   const email = $("em").value.trim().toLowerCase();
@@ -244,24 +269,24 @@ $("authForm").onsubmit = async (e) => {
   $("authErr").textContent = "";
 
   try {
-    // Pull latest accounts first so accounts created on another device work here too
-    await pullCloud();
     const h = await hash(pw);
+    const existing = await fetchRemoteUser(email);
 
     if (authMode === "up") {
-      if (dbState.users[email]) {
+      if (existing) {
         $("authErr").textContent = "That email already has an account. Sign in instead.";
         return;
       }
-      dbState.users[email] = { h, createdAt: Date.now() };
-      saveLocal();
-      await pushCloud();
+      const rec = { email, h, createdAt: Date.now() };
+      usersMap[email] = rec;
+      store.set("inkr.users", usersMap);
+      usersNode.get(btoa(email)).put(rec);
     } else {
-      if (!dbState.users[email]) {
+      if (!existing) {
         $("authErr").textContent = "No account found with this email. Click 'Create an account' below.";
         return;
       }
-      if (dbState.users[email].h !== h) {
+      if (existing.h !== h) {
         $("authErr").textContent = "Incorrect password.";
         return;
       }
@@ -316,7 +341,7 @@ function paint() {
   $("upBtn").hidden = !session;
   paintFilters();
 
-  const uploads = dbState.items || [];
+  const uploads = Array.from(itemsMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   let html = "";
   if (!uploads.length) {
     html = `<div class="empty">No work yet. ${session ? "Press Upload to share the first piece." : "Sign in to upload the first piece."}</div>`;
@@ -338,7 +363,7 @@ function paint() {
 
 // --- Reader & Delete ---
 function openItem(id) {
-  const it = (dbState.items || []).find((i) => i.id === id);
+  const it = itemsMap.get(id);
   if (!it) return;
   if (it.locked && !session) { openAuth("in"); return; }
   current = it;
@@ -352,18 +377,16 @@ function openItem(id) {
 }
 $("vClose").onclick = () => $("viewDlg").close();
 
-$("delBtn").onclick = async () => {
+$("delBtn").onclick = () => {
   if (!current || !session) return;
   const delId = current.id;
-  const deleted = store.get("inkr.deleted", []);
-  deleted.push(delId);
-  store.set("inkr.deleted", deleted);
-
-  dbState.items = dbState.items.filter((i) => i.id !== delId);
-  saveLocal();
+  deletedSet.add(delId);
+  store.set("inkr.deleted", Array.from(deletedSet));
+  itemsMap.delete(delId);
+  persistLocal();
+  worksNode.get(delId).put({ deleted: true, payload: "" });
   $("viewDlg").close();
   paint();
-  await pushCloud();
 };
 
 // --- Upload ---
@@ -375,7 +398,7 @@ $("upBtn").onclick = () => {
 };
 $("upCancel").onclick = () => $("upDlg").close();
 
-function shrink(file, max = 900, quality = 0.72) {
+function shrink(file, max = 850, quality = 0.7) {
   return new Promise((res, rej) => {
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
@@ -416,7 +439,7 @@ $("upForm").onsubmit = async (e) => {
       pages.push(await shrink(files[i]));
     }
     const it = {
-      id: "u" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      id: "u" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
       title,
       artist,
       type: $("uk").value,
@@ -426,14 +449,16 @@ $("upForm").onsubmit = async (e) => {
       createdAt: Date.now()
     };
 
-    dbState.items = [it].concat(dbState.items || []);
-    saveLocal();
+    itemsMap.set(it.id, it);
+    persistLocal();
+
+    // Broadcast artwork to all connected devices globally
+    worksNode.get(it.id).put({ deleted: false, payload: JSON.stringify(it) });
+
     $("upDlg").close();
     ["ut", "ua", "uf"].forEach((k) => { $(k).value = ""; });
     $("ul").checked = false;
     paint();
-
-    await pushCloud();
   } catch (err) {
     $("upErr").textContent = "One of the files could not be read as an image.";
   } finally {
@@ -449,10 +474,8 @@ $("upForm").onsubmit = async (e) => {
   });
 });
 
-// Initial render + live polling every 12 seconds so others' uploads appear automatically
 paint();
-pullCloud();
-setInterval(pullCloud, 12000);
+rebroadcastLocal();
 </script>
 </body>
 </html>
