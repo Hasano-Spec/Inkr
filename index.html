@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -6,6 +6,7 @@
 <title>Inkr — Arts by Humans</title>
 <meta name="description" content="Inkr is a gallery website for sharing art made by human hands. Browse illustrations and manga from independent artists, create an account, and publish your own work.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;600;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
@@ -32,7 +33,7 @@ header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;display:flex;a
 .hero p b{color:var(--text)}
 .bar{display:flex;gap:8px;flex-wrap:wrap;padding:12px clamp(16px,4vw,48px);max-width:1200px;margin:auto}
 .chip{border:1px solid var(--line);background:transparent;padding:8px 18px;border-radius:999px;color:var(--mute)}
-.chip[aria-pressed=true]{background:var(--text);color:#0b0c11;border-color:var(--text);font-weight:600}
+.chip[aria-pressed="true"]{background:var(--text);color:#0b0c11;border-color:var(--text);font-weight:600}
 main{max-width:1200px;margin:auto;padding:12px clamp(16px,4vw,48px) 80px}
 .grid{columns:260px;column-gap:18px}
 .card{break-inside:avoid;margin:0 0 18px;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;position:relative;width:100%;text-align:left;padding:0;display:block}
@@ -54,14 +55,16 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 dialog.wide{width:min(900px,96vw);padding:16px}
 dialog h3{margin:0 0 14px;font-size:22px;letter-spacing:-.02em}
 label{display:block;font-size:14px;color:var(--mute);margin:12px 0 4px}
-input[type=text],input[type=email],input[type=password],select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-input[type=file]{width:100%;color:var(--mute)}
+input[type="text"],input[type="email"],input[type="password"],select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+input[type="file"]{width:100%;color:var(--mute)}
 .row{display:flex;gap:8px;justify-content:flex-end;margin-top:20px;align-items:center}
 .chk{display:flex;gap:8px;align-items:center;color:var(--text);margin-top:14px}
 .err{color:var(--ink2);font-size:14px;min-height:20px;margin-top:8px}
 .pages{overflow:auto;max-height:76vh}
 .pages img{display:block;width:100%;margin:0 0 6px;border-radius:8px}
 .viewhead{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.viewhead h3{margin:0}
+.viewhead small{color:var(--mute)}
 .link{background:none;border:0;color:var(--ink);padding:0;text-decoration:underline}
 .status{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
 .status.ok{color:#6ee7b7;border-color:rgba(110,231,183,.35)}
@@ -123,8 +126,8 @@ input[type=file]{width:100%;color:var(--mute)}
 
 <dialog id="viewDlg" class="wide">
   <div class="viewhead">
-    <h3 id="vt" style="margin:0"></h3>
-    <small id="vm" style="color:var(--mute)"></small>
+    <h3 id="vt"></h3>
+    <small id="vm"></small>
     <div class="sp"></div>
     <button class="btn" id="delBtn" type="button" hidden>Delete</button>
     <button class="btn" id="vClose" type="button">Close</button>
@@ -138,64 +141,90 @@ input[type=file]{width:100%;color:var(--mute)}
 // =========================================================================
 // PASTE YOUR SUPABASE URL & ANON KEY HERE (from Supabase > Settings > Data API)
 // =========================================================================
-const SUPABASE_URL = "YOUR_SUPABASE_URL";
-const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+var SUPABASE_URL = "YOUR_SUPABASE_URL";
+var SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
 
-const $ = (id) => document.getElementById(id);
-const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ESC[c]);
+function $(id) {
+  return document.getElementById(id);
+}
 
-const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
+var ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" };
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) { return ESC[c]; });
+}
+
+var store = {
+  get: function (k, d) {
+    try {
+      var v = localStorage.getItem(k);
+      return v ? JSON.parse(v) : d;
+    } catch (e) {
+      return d;
+    }
+  },
+  set: function (k, v) {
+    try {
+      localStorage.setItem(k, JSON.stringify(v));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
 };
 
-const isConfigured = SUPABASE_URL.startsWith("https://") && SUPABASE_ANON_KEY.length > 20;
-const sb = isConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+var isConfigured = SUPABASE_URL.indexOf("https://") === 0 && SUPABASE_ANON_KEY.length > 20;
+var sb = (isConfigured && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
-let uploads = [];
-let loading = true;
-let session = store.get("inkr.session", null);
-let filter = "all";
-let authMode = "in";
-let current = null;
+var uploads = [];
+var loading = true;
+var session = store.get("inkr.session", null);
+var filter = "all";
+var authMode = "in";
+var current = null;
 
 function setStatus(text, ok) {
-  const el = $("dbStatus");
+  var el = $("dbStatus");
   el.textContent = text;
   el.className = "status " + (ok ? "ok" : "bad");
 }
 
-async function hash(t) {
-  if (!(window.crypto && crypto.subtle)) return btoa(unescape(encodeURIComponent(t)));
-  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
-  return Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join("");
+function hash(t) {
+  if (!(window.crypto && window.crypto.subtle)) {
+    return Promise.resolve(btoa(unescape(encodeURIComponent(t))));
+  }
+  return window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)).then(function (b) {
+    var arr = Array.prototype.slice.call(new Uint8Array(b));
+    return arr.map(function (x) {
+      var hex = x.toString(16);
+      return hex.length < 2 ? "0" + hex : hex;
+    }).join("");
+  });
 }
 
 // --- Load Gallery from Cloud Database ---
-async function loadGallery() {
+function loadGallery() {
   if (!sb) {
     loading = false;
     setStatus("Setup needed", false);
-    $("out").innerHTML = '<div class="empty">Paste your <b>SUPABASE_URL</b> and <b>SUPABASE_ANON_KEY</b> into the script to connect your gallery.</div>';
-    return;
+    $("out").innerHTML = "<div class=\"empty\">Paste your <b>SUPABASE_URL</b> and <b>SUPABASE_ANON_KEY</b> into the script to connect your gallery.</div>";
+    return Promise.resolve();
   }
 
-  const { data, error } = await sb
+  return sb
     .from("inkr_works")
     .select("*")
-    .order("created_at", { ascending: false });
-
-  loading = false;
-  if (error) {
-    setStatus("DB Error", false);
-    $("out").innerHTML = `<div class="empty">Database error: ${esc(error.message)}</div>`;
-    return;
-  }
-
-  uploads = data || [];
-  setStatus(`Live · ${uploads.length} works`, true);
-  paint();
+    .order("created_at", { ascending: false })
+    .then(function (res) {
+      loading = false;
+      if (res.error) {
+        setStatus("DB Error", false);
+        $("out").innerHTML = "<div class=\"empty\">Database error: " + esc(res.error.message) + "</div>";
+        return;
+      }
+      uploads = res.data || [];
+      setStatus("Live · " + uploads.length + " works", true);
+      paint();
+    });
 }
 
 // --- Authentication ---
@@ -207,69 +236,97 @@ function setAuthMode(m) {
   $("pw").autocomplete = m === "in" ? "current-password" : "new-password";
   $("authErr").textContent = "";
 }
+
 function openAuth(m) {
   setAuthMode(m || "in");
   $("authDlg").showModal();
-  setTimeout(() => $("em").focus(), 30);
+  setTimeout(function () { $("em").focus(); }, 30);
 }
-$("authSwap").onclick = () => setAuthMode(authMode === "in" ? "up" : "in");
-$("authCancel").onclick = () => $("authDlg").close();
 
-$("authForm").onsubmit = async (e) => {
+$("authSwap").onclick = function () {
+  setAuthMode(authMode === "in" ? "up" : "in");
+};
+$("authCancel").onclick = function () {
+  $("authDlg").close();
+};
+
+$("authForm").onsubmit = function (e) {
   e.preventDefault();
-  if (!sb) { $("authErr").textContent = "Configure SUPABASE_URL and SUPABASE_ANON_KEY first."; return; }
+  if (!sb) {
+    $("authErr").textContent = "Configure SUPABASE_URL and SUPABASE_ANON_KEY first.";
+    return;
+  }
 
-  const email = $("em").value.trim().toLowerCase();
-  const pw = $("pw").value;
-  if (!/^\S+@\S+\.\S+$/.test(email)) { $("authErr").textContent = "Enter a valid email address."; return; }
-  if (pw.length < 6) { $("authErr").textContent = "Password must be at least 6 characters."; return; }
+  var email = $("em").value.trim().toLowerCase();
+  var pw = $("pw").value;
+  if (!/^\S+@\S+\.\S+$/.test(email)) {
+    $("authErr").textContent = "Enter a valid email address.";
+    return;
+  }
+  if (pw.length < 6) {
+    $("authErr").textContent = "Password must be at least 6 characters.";
+    return;
+  }
 
   $("authGo").disabled = true;
   $("authGo").textContent = authMode === "up" ? "Creating…" : "Signing in…";
   $("authErr").textContent = "";
 
-  try {
-    const pw_hash = await hash(pw);
-    const { data: existing, error: selErr } = await sb
-      .from("inkr_users")
-      .select("email, pw_hash")
-      .eq("email", email)
-      .maybeSingle();
-
-    if (selErr) { $("authErr").textContent = selErr.message; return; }
-
-    if (authMode === "up") {
-      if (existing) {
-        $("authErr").textContent = "That email already has an account. Sign in instead.";
-        return;
+  var computedHash = "";
+  hash(pw)
+    .then(function (h) {
+      computedHash = h;
+      return sb.from("inkr_users").select("email, pw_hash").eq("email", email).maybeSingle();
+    })
+    .then(function (res) {
+      if (res.error) {
+        $("authErr").textContent = res.error.message;
+        return null;
       }
-      const { error: insErr } = await sb
-        .from("inkr_users")
-        .insert({ email, pw_hash, created_at: Date.now() });
-      if (insErr) { $("authErr").textContent = insErr.message; return; }
-    } else {
-      if (!existing) {
-        $("authErr").textContent = "No account found with this email. Click 'Create an account' below.";
-        return;
+      var existing = res.data;
+      if (authMode === "up") {
+        if (existing) {
+          $("authErr").textContent = "That email already has an account. Sign in instead.";
+          return null;
+        }
+        return sb.from("inkr_users").insert({
+          email: email,
+          pw_hash: computedHash,
+          created_at: Date.now()
+        }).then(function (insRes) {
+          if (insRes.error) {
+            $("authErr").textContent = insRes.error.message;
+            return null;
+          }
+          return true;
+        });
+      } else {
+        if (!existing) {
+          $("authErr").textContent = "No account found with this email. Click 'Create an account' below.";
+          return null;
+        }
+        if (existing.pw_hash !== computedHash) {
+          $("authErr").textContent = "Incorrect password.";
+          return null;
+        }
+        return true;
       }
-      if (existing.pw_hash !== pw_hash) {
-        $("authErr").textContent = "Incorrect password.";
-        return;
-      }
-    }
-
-    session = { email };
-    store.set("inkr.session", session);
-    $("authDlg").close();
-    $("pw").value = "";
-    paint();
-  } finally {
-    $("authGo").disabled = false;
-    $("authGo").textContent = authMode === "in" ? "Sign in" : "Create account";
-  }
+    })
+    .then(function (ok) {
+      if (!ok) return;
+      session = { email: email };
+      store.set("inkr.session", session);
+      $("authDlg").close();
+      $("pw").value = "";
+      paint();
+    })
+    .finally(function () {
+      $("authGo").disabled = false;
+      $("authGo").textContent = authMode === "in" ? "Sign in" : "Create account";
+    });
 };
 
-$("authBtn").onclick = () => {
+$("authBtn").onclick = function () {
   if (session) {
     session = null;
     store.set("inkr.session", null);
@@ -280,25 +337,36 @@ $("authBtn").onclick = () => {
 };
 
 // --- Gallery Rendering ---
-const FILTERS = [["all", "All"], ["artists", "Artists"], ["illustration", "Illustrations"], ["manga", "Manga"]];
+var FILTERS = [
+  ["all", "All"],
+  ["artists", "Artists"],
+  ["illustration", "Illustrations"],
+  ["manga", "Manga"]
+];
+
 function paintFilters() {
-  $("filters").innerHTML = FILTERS.map((f) =>
-    `<button class="chip" type="button" data-k="${f[0]}" aria-pressed="${filter === f[0]}">${f[1]}</button>`
-  ).join("");
-  $("filters").querySelectorAll("button").forEach((b) => {
-    b.onclick = () => { filter = b.dataset.k; paint(); };
+  $("filters").innerHTML = FILTERS.map(function (f) {
+    return "<button class=\"chip\" type=\"button\" data-k=\"" + f[0] + "\" aria-pressed=\"" + (filter === f[0]) + "\">" + f[1] + "</button>";
+  }).join("");
+  var btns = $("filters").querySelectorAll("button");
+  Array.prototype.forEach.call(btns, function (b) {
+    b.onclick = function () {
+      filter = b.getAttribute("data-k");
+      paint();
+    };
   });
 }
 
-const LOCK = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
+var LOCK = "<svg width=\"26\" height=\"26\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"4\" y=\"10\" width=\"16\" height=\"11\" rx=\"2\"/><path d=\"M8 10V7a4 4 0 0 1 8 0v3\"/></svg>";
+
 function cardHTML(it) {
-  const lk = it.locked && !session;
-  const cnt = it.pages.length > 1 ? ` · ${it.pages.length} pages` : "";
-  return `<button class="card${lk ? " locked" : ""}" type="button" data-id="${esc(it.id)}">` +
-    `<span class="imgw"><img src="${it.pages[0]}" alt="${lk ? "" : esc(it.title)}" loading="lazy">` +
-    `<span class="tag">${it.type === "manga" ? "Manga" : "Illustration"}</span>` +
-    `${lk ? `<span class="lock"><span>${LOCK}Sign in to view</span></span>` : ""}</span>` +
-    `<span class="meta"><b>${esc(it.title)}</b><small>${esc(it.artist)}${cnt}</small></span></button>`;
+  var lk = it.locked && !session;
+  var cnt = it.pages.length > 1 ? " · " + it.pages.length + " pages" : "";
+  return "<button class=\"card" + (lk ? " locked" : "") + "\" type=\"button\" data-id=\"" + esc(it.id) + "\">" +
+    "<span class=\"imgw\"><img src=\"" + it.pages[0] + "\" alt=\"" + (lk ? "" : esc(it.title)) + "\" loading=\"lazy\">" +
+    "<span class=\"tag\">" + (it.type === "manga" ? "Manga" : "Illustration") + "</span>" +
+    (lk ? "<span class=\"lock\"><span>" + LOCK + "Sign in to view</span></span>" : "") + "</span>" +
+    "<span class=\"meta\"><b>" + esc(it.title) + "</b><small>" + esc(it.artist) + cnt + "</small></span></button>";
 }
 
 function paint() {
@@ -309,76 +377,102 @@ function paint() {
 
   if (loading) return;
 
-  let html = "";
+  var html = "";
   if (!uploads.length) {
-    html = `<div class="empty">No work yet. ${session ? "Press Upload to share the first piece." : "Sign in to upload the first piece."}</div>`;
+    html = "<div class=\"empty\">No work yet. " + (session ? "Press Upload to share the first piece." : "Sign in to upload the first piece.") + "</div>";
   } else if (filter === "artists") {
-    const by = {};
-    uploads.forEach((i) => { (by[i.artist] = by[i.artist] || []).push(i); });
-    html = Object.keys(by).sort().map((a) =>
-      `<h2 class="ar">${esc(a)}<small>${by[a].length} works</small></h2><div class="grid">${by[a].map(cardHTML).join("")}</div>`
-    ).join("");
+    var by = {};
+    uploads.forEach(function (i) {
+      by[i.artist] = by[i.artist] || [];
+      by[i.artist].push(i);
+    });
+    html = Object.keys(by).sort().map(function (a) {
+      return "<h2 class=\"ar\">" + esc(a) + "<small>" + by[a].length + " works</small></h2><div class=\"grid\">" + by[a].map(cardHTML).join("") + "</div>";
+    }).join("");
   } else {
-    const list = filter === "all" ? uploads : uploads.filter((i) => i.type === filter);
-    html = list.length ? `<div class="grid">${list.map(cardHTML).join("")}</div>` : '<div class="empty">Nothing here yet.</div>';
+    var list = filter === "all" ? uploads : uploads.filter(function (i) { return i.type === filter; });
+    html = list.length ? "<div class=\"grid\">" + list.map(cardHTML).join("") + "</div>" : "<div class=\"empty\">Nothing here yet.</div>";
   }
   $("out").innerHTML = html;
-  $("out").querySelectorAll(".card").forEach((c) => {
-    c.onclick = () => openItem(c.dataset.id);
+  var cards = $("out").querySelectorAll(".card");
+  Array.prototype.forEach.call(cards, function (c) {
+    c.onclick = function () {
+      openItem(c.getAttribute("data-id"));
+    };
   });
 }
 
 // --- Reader & Delete ---
 function openItem(id) {
-  const it = uploads.find((i) => i.id === id);
+  var it = null;
+  for (var i = 0; i < uploads.length; i++) {
+    if (uploads[i].id === id) {
+      it = uploads[i];
+      break;
+    }
+  }
   if (!it) return;
-  if (it.locked && !session) { openAuth("in"); return; }
+  if (it.locked && !session) {
+    openAuth("in");
+    return;
+  }
   current = it;
   $("vt").textContent = it.title;
   $("vm").textContent = it.artist;
-  $("vp").innerHTML = it.pages.map((p, i) =>
-    `<img src="${p}" alt="${esc(it.title)}, page ${i + 1}">`
-  ).join("");
+  $("vp").innerHTML = it.pages.map(function (p, idx) {
+    return "<img src=\"" + p + "\" alt=\"" + esc(it.title) + ", page " + (idx + 1) + "\">";
+  }).join("");
   $("delBtn").hidden = !(session && it.owner === session.email);
   $("viewDlg").showModal();
 }
-$("vClose").onclick = () => $("viewDlg").close();
 
-$("delBtn").onclick = async () => {
+$("vClose").onclick = function () {
+  $("viewDlg").close();
+};
+
+$("delBtn").onclick = function () {
   if (!current || !session || !sb) return;
   $("delBtn").disabled = true;
-  try {
-    const { error } = await sb.from("inkr_works").delete().eq("id", current.id);
-    if (error) { alert("Delete failed: " + error.message); return; }
+  sb.from("inkr_works").delete().eq("id", current.id).then(function (res) {
+    if (res.error) {
+      alert("Delete failed: " + res.error.message);
+      return;
+    }
     $("viewDlg").close();
-    await loadGallery();
-  } finally {
+    return loadGallery();
+  }).finally(function () {
     $("delBtn").disabled = false;
-  }
+  });
 };
 
 // --- Upload ---
-$("upBtn").onclick = () => {
+$("upBtn").onclick = function () {
   if (!session) return;
   $("upErr").textContent = "";
   if (!$("ua").value) $("ua").value = session.email.split("@")[0];
   $("upDlg").showModal();
 };
-$("upCancel").onclick = () => $("upDlg").close();
 
-function shrink(file, max = 1100, quality = 0.78) {
-  return new Promise((res, rej) => {
-    const img = new Image(), url = URL.createObjectURL(file);
-    img.onload = () => {
-      const k = Math.min(1, max / Math.max(img.width, img.height));
-      const c = document.createElement("canvas");
+$("upCancel").onclick = function () {
+  $("upDlg").close();
+};
+
+function shrink(file, max, quality) {
+  max = max || 1100;
+  quality = quality || 0.78;
+  return new Promise(function (res, rej) {
+    var img = new Image();
+    var url = URL.createObjectURL(file);
+    img.onload = function () {
+      var k = Math.min(1, max / Math.max(img.width, img.height));
+      var c = document.createElement("canvas");
       c.width = Math.round(img.width * k);
       c.height = Math.round(img.height * k);
       c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
       res(c.toDataURL("image/jpeg", quality));
     };
-    img.onerror = () => {
+    img.onerror = function () {
       URL.revokeObjectURL(url);
       rej(new Error("bad image"));
     };
@@ -386,12 +480,12 @@ function shrink(file, max = 1100, quality = 0.78) {
   });
 }
 
-$("upForm").onsubmit = async (e) => {
+$("upForm").onsubmit = function (e) {
   e.preventDefault();
   if (!session || !sb) return;
-  const title = $("ut").value.trim();
-  const artist = $("ua").value.trim();
-  const files = Array.from($("uf").files);
+  var title = $("ut").value.trim();
+  var artist = $("ua").value.trim();
+  var files = Array.prototype.slice.call($("uf").files);
   if (!title || !artist || !files.length) {
     $("upErr").textContent = "Add a title, an artist name and at least one image.";
     return;
@@ -401,45 +495,45 @@ $("upForm").onsubmit = async (e) => {
   $("upGo").textContent = "Publishing…";
   $("upErr").textContent = "";
 
-  try {
-    const pages = [];
-    for (let i = 0; i < files.length; i++) {
-      pages.push(await shrink(files[i]));
-    }
-
-    const row = {
-      id: "u" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
-      title,
-      artist,
-      type: $("uk").value,
-      locked: $("ul").checked,
-      owner: session.email,
-      pages,
-      created_at: Date.now()
-    };
-
-    const { error } = await sb.from("inkr_works").insert(row);
-    if (error) {
-      $("upErr").textContent = "Upload failed: " + error.message;
-      return;
-    }
-
-    $("upDlg").close();
-    ["ut", "ua", "uf"].forEach((k) => { $(k).value = ""; });
-    $("ul").checked = false;
-    await loadGallery();
-  } catch (err) {
-    $("upErr").textContent = "One of the files could not be read as an image.";
-  } finally {
-    $("upGo").disabled = false;
-    $("upGo").textContent = "Publish";
-  }
+  var tasks = files.map(function (f) { return shrink(f); });
+  Promise.all(tasks)
+    .then(function (pages) {
+      var row = {
+        id: "u" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+        title: title,
+        artist: artist,
+        type: $("uk").value,
+        locked: $("ul").checked,
+        owner: session.email,
+        pages: pages,
+        created_at: Date.now()
+      };
+      return sb.from("inkr_works").insert(row);
+    })
+    .then(function (res) {
+      if (res.error) {
+        $("upErr").textContent = "Upload failed: " + res.error.message;
+        return;
+      }
+      $("upDlg").close();
+      ["ut", "ua", "uf"].forEach(function (k) { $(k).value = ""; });
+      $("ul").checked = false;
+      return loadGallery();
+    })
+    .catch(function () {
+      $("upErr").textContent = "One of the files could not be read as an image.";
+    })
+    .finally(function () {
+      $("upGo").disabled = false;
+      $("upGo").textContent = "Publish";
+    });
 };
 
 // Backdrop click to close modals
-["authDlg", "upDlg", "viewDlg"].forEach((id) => {
-  $(id).addEventListener("click", (e) => {
-    if (e.target === $(id)) $(id).close();
+["authDlg", "upDlg", "viewDlg"].forEach(function (id) {
+  var dlg = $(id);
+  dlg.addEventListener("click", function (e) {
+    if (e.target === dlg) dlg.close();
   });
 });
 
@@ -448,7 +542,9 @@ paint();
 loadGallery();
 if (sb) {
   sb.channel("inkr-live")
-    .on("postgres_changes", { event: "*", schema: "public", table: "inkr_works" }, () => loadGallery())
+    .on("postgres_changes", { event: "*", schema: "public", table: "inkr_works" }, function () {
+      loadGallery();
+    })
     .subscribe();
   setInterval(loadGallery, 15000);
 }
