@@ -1,3 +1,4 @@
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -76,7 +77,6 @@ input[type=file]{width:100%;color:var(--mute)}
   <h1>Arts by <span>Humans</span></h1>
   <p><b>Inkr</b> is a website for sharing art made by human hands. Illustrators and manga artists can publish their work here, and anyone can browse it.</p>
   <p>Create an account or sign in to upload your own illustrations and manga, and to read members-only work.</p>
-  <p>Inkr คือเว็บไซต์สำหรับแชร์งานอาร์ตโดยฝีมือมนุษย์ สมัครสมาชิกหรือเข้าสู่ระบบเพื่ออัปโหลดงาน Illustration และ Manga ของคุณได้เลย</p>
 </section>
 
 <nav class="bar" id="filters" aria-label="Filter works"></nav>
