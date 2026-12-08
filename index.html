@@ -62,12 +62,14 @@ input[type=file]{width:100%;color:var(--mute)}
 .pages img{display:block;width:100%;margin:0 0 6px;border-radius:8px}
 .viewhead{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
 .link{background:none;border:0;color:var(--ink);padding:0;text-decoration:underline}
+.sync{font-size:12px;color:var(--mute);padding:2px 8px;border:1px solid var(--line);border-radius:999px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <header>
   <div class="logo"><i></i>Inkr</div>
+  <span class="sync" id="syncBadge" title="Shared gallery status">Live</span>
   <div class="sp"></div>
   <span class="who" id="who"></span>
   <button class="btn pri" id="upBtn" type="button" hidden>Upload</button>
@@ -81,35 +83,39 @@ input[type=file]{width:100%;color:var(--mute)}
 </section>
 
 <nav class="bar" id="filters" aria-label="Filter works"></nav>
-<main id="out"><div class="empty">Loading gallery…</div></main>
+<main id="out"></main>
 
 <dialog id="authDlg">
-  <h3 id="authTitle">Sign in</h3>
-  <label for="em">Email</label><input type="email" id="em" autocomplete="email">
-  <label for="pw">Password</label><input type="password" id="pw" autocomplete="current-password">
-  <div class="err" id="authErr" role="alert"></div>
-  <div class="row">
-    <button class="link" id="authSwap" type="button">Create an account</button>
-    <div class="sp"></div>
-    <button class="btn" id="authCancel" type="button">Cancel</button>
-    <button class="btn pri" id="authGo" type="button">Sign in</button>
-  </div>
+  <form id="authForm" novalidate>
+    <h3 id="authTitle">Sign in</h3>
+    <label for="em">Email</label><input type="email" id="em" autocomplete="email" required>
+    <label for="pw">Password</label><input type="password" id="pw" autocomplete="current-password" required>
+    <div class="err" id="authErr" role="alert"></div>
+    <div class="row">
+      <button class="link" id="authSwap" type="button">Create an account</button>
+      <div class="sp"></div>
+      <button class="btn" id="authCancel" type="button">Cancel</button>
+      <button class="btn pri" id="authGo" type="submit">Sign in</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="upDlg">
-  <h3>Upload work</h3>
-  <label for="ut">Title</label><input type="text" id="ut">
-  <label for="ua">Artist name</label><input type="text" id="ua">
-  <label for="uk">Type</label>
-  <select id="uk"><option value="illustration">Illustration</option><option value="manga">Manga</option></select>
-  <label for="uf">Images (select several pages for manga)</label>
-  <input type="file" id="uf" accept="image/*" multiple>
-  <label class="chk" for="ul"><input type="checkbox" id="ul"> Members only</label>
-  <div class="err" id="upErr" role="alert"></div>
-  <div class="row">
-    <button class="btn" id="upCancel" type="button">Cancel</button>
-    <button class="btn pri" id="upGo" type="button">Publish</button>
-  </div>
+  <form id="upForm" novalidate>
+    <h3>Upload work</h3>
+    <label for="ut">Title</label><input type="text" id="ut" required>
+    <label for="ua">Artist name</label><input type="text" id="ua" required>
+    <label for="uk">Type</label>
+    <select id="uk"><option value="illustration">Illustration</option><option value="manga">Manga</option></select>
+    <label for="uf">Images (select several pages for manga)</label>
+    <input type="file" id="uf" accept="image/*" multiple required>
+    <label class="chk" for="ul"><input type="checkbox" id="ul"> Members only</label>
+    <div class="err" id="upErr" role="alert"></div>
+    <div class="row">
+      <button class="btn" id="upCancel" type="button">Cancel</button>
+      <button class="btn pri" id="upGo" type="submit">Publish</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="viewDlg" class="wide">
@@ -118,71 +124,98 @@ input[type=file]{width:100%;color:var(--mute)}
   <div class="pages" id="vp"></div>
 </dialog>
 
-<script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import {
-  getAuth,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signOut
-} from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import {
-  getFirestore,
-  collection,
-  addDoc,
-  deleteDoc,
-  doc,
-  query,
-  orderBy,
-  onSnapshot,
-  serverTimestamp
-} from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-
-// =========================================================================
-// PASTE YOUR FIREBASE CONFIG OBJECT HERE (from Firebase Console > Project Settings)
-// =========================================================================
-const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID"
-};
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
+<script>
+"use strict";
 
 const $ = (id) => document.getElementById(id);
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ESC[c]);
 
-let uploads = [];
-let loading = true;
-let session = null;
+// Local cache so accounts & sessions ALWAYS save immediately
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
+};
+
+// Shared cloud bucket (zero-config REST store) so all visitors see each other's accounts & uploads
+const CLOUD_URL = "https://kvdb.io/A2k9xP7mQ4vL8nR3wT6yB1/inkr_shared_v1";
+
+let dbState = {
+  users: store.get("inkr.users", {}),
+  items: store.get("inkr.items", [])
+};
+let session = store.get("inkr.session", null);
 let filter = "all";
 let authMode = "in";
 let current = null;
 
-// --- Real-time shared gallery sync across all users ---
-const worksRef = collection(db, "inkr_works");
-onSnapshot(query(worksRef, orderBy("createdAt", "desc")), (snap) => {
-  loading = false;
-  uploads = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  paint();
-}, (err) => {
-  loading = false;
-  $("out").innerHTML = `<div class="empty">Could not connect to gallery database: ${esc(err.message)}</div>`;
-});
+async function hash(t) {
+  if (!(window.crypto && crypto.subtle)) return btoa(unescape(encodeURIComponent(t)));
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
+  return Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join("");
+}
 
-// --- Shared Authentication ---
-onAuthStateChanged(auth, (user) => {
-  session = user ? { uid: user.uid, email: user.email } : null;
-  paint();
-});
+function saveLocal() {
+  store.set("inkr.users", dbState.users);
+  store.set("inkr.items", dbState.items);
+}
 
+// Pull latest shared users + artworks from cloud and merge with local data
+async function pullCloud() {
+  try {
+    const res = await fetch(CLOUD_URL, { cache: "no-store" });
+    if (res.ok) {
+      const remote = await res.json();
+      if (remote && typeof remote === "object") {
+        // Merge accounts so nobody loses a newly created account
+        dbState.users = Object.assign({}, remote.users || {}, dbState.users);
+        // Merge artworks by ID (preserving order, newest first)
+        const map = new Map();
+        (remote.items || []).forEach((it) => map.set(it.id, it));
+        (dbState.items || []).forEach((it) => {
+          if (!map.has(it.id)) map.set(it.id, it);
+        });
+        dbState.items = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        saveLocal();
+        $("syncBadge").textContent = "Live";
+        paint();
+      }
+    }
+  } catch {
+    $("syncBadge").textContent = "Local";
+  }
+}
+
+// Push updated users + artworks to shared cloud
+async function pushCloud() {
+  saveLocal();
+  try {
+    // Re-fetch latest before writing so we don't overwrite another user's concurrent upload
+    const latestRes = await fetch(CLOUD_URL, { cache: "no-store" });
+    if (latestRes.ok) {
+      const remote = await latestRes.json();
+      if (remote && typeof remote === "object") {
+        dbState.users = Object.assign({}, remote.users || {}, dbState.users);
+        const deletedIds = new Set(store.get("inkr.deleted", []));
+        const map = new Map();
+        (remote.items || []).forEach((it) => { if (!deletedIds.has(it.id)) map.set(it.id, it); });
+        (dbState.items || []).forEach((it) => { if (!deletedIds.has(it.id)) map.set(it.id, it); });
+        dbState.items = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        saveLocal();
+      }
+    }
+    const putRes = await fetch(CLOUD_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dbState)
+    });
+    $("syncBadge").textContent = putRes.ok ? "Live" : "Local";
+  } catch {
+    $("syncBadge").textContent = "Local";
+  }
+}
+
+// --- Authentication ---
 function setAuthMode(m) {
   authMode = m;
   $("authTitle").textContent = m === "in" ? "Sign in" : "Create account";
@@ -191,42 +224,71 @@ function setAuthMode(m) {
   $("pw").autocomplete = m === "in" ? "current-password" : "new-password";
   $("authErr").textContent = "";
 }
-function openAuth(m) { setAuthMode(m || "in"); $("authDlg").showModal(); }
+function openAuth(m) {
+  setAuthMode(m || "in");
+  $("authDlg").showModal();
+  setTimeout(() => $("em").focus(), 30);
+}
 $("authSwap").onclick = () => setAuthMode(authMode === "in" ? "up" : "in");
 $("authCancel").onclick = () => $("authDlg").close();
 
-$("authGo").onclick = async () => {
+$("authForm").onsubmit = async (e) => {
+  e.preventDefault();
   const email = $("em").value.trim().toLowerCase();
   const pw = $("pw").value;
   if (!/^\S+@\S+\.\S+$/.test(email)) { $("authErr").textContent = "Enter a valid email address."; return; }
   if (pw.length < 6) { $("authErr").textContent = "Password must be at least 6 characters."; return; }
 
   $("authGo").disabled = true;
+  $("authGo").textContent = authMode === "up" ? "Creating…" : "Signing in…";
   $("authErr").textContent = "";
+
   try {
+    // Pull latest accounts first so accounts created on another device work here too
+    await pullCloud();
+    const h = await hash(pw);
+
     if (authMode === "up") {
-      await createUserWithEmailAndPassword(auth, email, pw);
+      if (dbState.users[email]) {
+        $("authErr").textContent = "That email already has an account. Sign in instead.";
+        return;
+      }
+      dbState.users[email] = { h, createdAt: Date.now() };
+      saveLocal();
+      await pushCloud();
     } else {
-      await signInWithEmailAndPassword(auth, email, pw);
+      if (!dbState.users[email]) {
+        $("authErr").textContent = "No account found with this email. Click 'Create an account' below.";
+        return;
+      }
+      if (dbState.users[email].h !== h) {
+        $("authErr").textContent = "Incorrect password.";
+        return;
+      }
     }
+
+    session = { email };
+    store.set("inkr.session", session);
     $("authDlg").close();
     $("pw").value = "";
-  } catch (e) {
-    const code = e.code || "";
-    if (code === "auth/email-already-in-use") $("authErr").textContent = "That email already has an account. Sign in instead.";
-    else if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") $("authErr").textContent = "Email or password is incorrect.";
-    else $("authErr").textContent = e.message;
+    paint();
   } finally {
     $("authGo").disabled = false;
+    $("authGo").textContent = authMode === "in" ? "Sign in" : "Create account";
   }
 };
 
 $("authBtn").onclick = () => {
-  if (session) signOut(auth);
-  else openAuth("in");
+  if (session) {
+    session = null;
+    store.set("inkr.session", null);
+    paint();
+  } else {
+    openAuth("in");
+  }
 };
 
-// --- Rendering ---
+// --- Gallery Rendering ---
 const FILTERS = [["all", "All"], ["artists", "Artists"], ["illustration", "Illustrations"], ["manga", "Manga"]];
 function paintFilters() {
   $("filters").innerHTML = FILTERS.map((f) =>
@@ -254,8 +316,7 @@ function paint() {
   $("upBtn").hidden = !session;
   paintFilters();
 
-  if (loading) return;
-
+  const uploads = dbState.items || [];
   let html = "";
   if (!uploads.length) {
     html = `<div class="empty">No work yet. ${session ? "Press Upload to share the first piece." : "Sign in to upload the first piece."}</div>`;
@@ -277,7 +338,7 @@ function paint() {
 
 // --- Reader & Delete ---
 function openItem(id) {
-  const it = uploads.find((i) => i.id === id);
+  const it = (dbState.items || []).find((i) => i.id === id);
   if (!it) return;
   if (it.locked && !session) { openAuth("in"); return; }
   current = it;
@@ -286,22 +347,23 @@ function openItem(id) {
   $("vp").innerHTML = it.pages.map((p, i) =>
     `<img src="${p}" alt="${esc(it.title)}, page ${i + 1}">`
   ).join("");
-  $("delBtn").hidden = !(session && it.ownerUid === session.uid);
+  $("delBtn").hidden = !(session && it.owner === session.email);
   $("viewDlg").showModal();
 }
 $("vClose").onclick = () => $("viewDlg").close();
 
 $("delBtn").onclick = async () => {
   if (!current || !session) return;
-  $("delBtn").disabled = true;
-  try {
-    await deleteDoc(doc(db, "inkr_works", current.id));
-    $("viewDlg").close();
-  } catch (e) {
-    alert("Could not delete: " + e.message);
-  } finally {
-    $("delBtn").disabled = false;
-  }
+  const delId = current.id;
+  const deleted = store.get("inkr.deleted", []);
+  deleted.push(delId);
+  store.set("inkr.deleted", deleted);
+
+  dbState.items = dbState.items.filter((i) => i.id !== delId);
+  saveLocal();
+  $("viewDlg").close();
+  paint();
+  await pushCloud();
 };
 
 // --- Upload ---
@@ -313,7 +375,7 @@ $("upBtn").onclick = () => {
 };
 $("upCancel").onclick = () => $("upDlg").close();
 
-function shrink(file, max = 1000, quality = 0.72) {
+function shrink(file, max = 900, quality = 0.72) {
   return new Promise((res, rej) => {
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
@@ -333,7 +395,8 @@ function shrink(file, max = 1000, quality = 0.72) {
   });
 }
 
-$("upGo").onclick = async () => {
+$("upForm").onsubmit = async (e) => {
+  e.preventDefault();
   if (!session) return;
   const title = $("ut").value.trim();
   const artist = $("ua").value.trim();
@@ -352,28 +415,27 @@ $("upGo").onclick = async () => {
     for (let i = 0; i < files.length; i++) {
       pages.push(await shrink(files[i]));
     }
-    const approxBytes = JSON.stringify(pages).length;
-    if (approxBytes > 950000) {
-      $("upErr").textContent = "Total upload size is too large (~1MB max per post). Select fewer or smaller images.";
-      return;
-    }
-
-    await addDoc(worksRef, {
+    const it = {
+      id: "u" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
       title,
       artist,
       type: $("uk").value,
       locked: $("ul").checked,
-      ownerUid: session.uid,
-      ownerEmail: session.email,
+      owner: session.email,
       pages,
-      createdAt: serverTimestamp()
-    });
+      createdAt: Date.now()
+    };
 
+    dbState.items = [it].concat(dbState.items || []);
+    saveLocal();
     $("upDlg").close();
     ["ut", "ua", "uf"].forEach((k) => { $(k).value = ""; });
     $("ul").checked = false;
-  } catch (e) {
-    $("upErr").textContent = e.message || "Upload failed.";
+    paint();
+
+    await pushCloud();
+  } catch (err) {
+    $("upErr").textContent = "One of the files could not be read as an image.";
   } finally {
     $("upGo").disabled = false;
     $("upGo").textContent = "Publish";
@@ -387,7 +449,10 @@ $("upGo").onclick = async () => {
   });
 });
 
+// Initial render + live polling every 12 seconds so others' uploads appear automatically
 paint();
+pullCloud();
+setInterval(pullCloud, 12000);
 </script>
 </body>
 </html>
