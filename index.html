@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Inkr</title>
-<meta name="claude:search" content="Inkr is a gallery website for sharing human-made art. Visitors browse illustrations and manga from independent artists, create an account, sign in and upload their own work. Dark theme with a purple-pink accent, similar to an art portfolio community.">
+<title>Inkr — Arts by Humans</title>
+<meta name="description" content="Inkr is a gallery website for sharing art made by human hands. Browse illustrations and manga from independent artists, create an account, and publish your own work.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;600;800&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 :root{color-scheme:dark;--bg:#0b0c11;--panel:#14161e;--line:#262a37;--text:#eceef5;--mute:#8b90a3;--ink:#a094ff;--ink2:#ff7ab8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box}
@@ -63,15 +63,16 @@ input[type=file]{width:100%;color:var(--mute)}
 .pages img{display:block;width:100%;margin:0 0 6px;border-radius:8px}
 .viewhead{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
 .link{background:none;border:0;color:var(--ink);padding:0;text-decoration:underline}
-.sync{font-size:12px;color:#6ee7b7;padding:2px 10px;border:1px solid rgba(110,231,183,.3);border-radius:999px;display:inline-flex;align-items:center;gap:6px}
-.sync::before{content:"";width:7px;height:7px;border-radius:50%;background:#6ee7b7}
+.status{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
+.status.ok{color:#6ee7b7;border-color:rgba(110,231,183,.35)}
+.status.bad{color:var(--ink2);border-color:rgba(255,122,184,.4)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <header>
   <div class="logo"><i></i>Inkr</div>
-  <span class="sync" id="syncBadge">Global Sync</span>
+  <span class="status" id="dbStatus">Connecting…</span>
   <div class="sp"></div>
   <span class="who" id="who"></span>
   <button class="btn pri" id="upBtn" type="button" hidden>Upload</button>
@@ -85,7 +86,7 @@ input[type=file]{width:100%;color:var(--mute)}
 </section>
 
 <nav class="bar" id="filters" aria-label="Filter works"></nav>
-<main id="out"></main>
+<main id="out"><div class="empty">Loading shared gallery…</div></main>
 
 <dialog id="authDlg">
   <form id="authForm" novalidate>
@@ -121,13 +122,24 @@ input[type=file]{width:100%;color:var(--mute)}
 </dialog>
 
 <dialog id="viewDlg" class="wide">
-  <div class="viewhead"><h3 id="vt" style="margin:0"></h3><small id="vm" style="color:var(--mute)"></small><div class="sp"></div>
-    <button class="btn" id="delBtn" type="button" hidden>Delete</button><button class="btn" id="vClose" type="button">Close</button></div>
+  <div class="viewhead">
+    <h3 id="vt" style="margin:0"></h3>
+    <small id="vm" style="color:var(--mute)"></small>
+    <div class="sp"></div>
+    <button class="btn" id="delBtn" type="button" hidden>Delete</button>
+    <button class="btn" id="vClose" type="button">Close</button>
+  </div>
   <div class="pages" id="vp"></div>
 </dialog>
 
 <script>
 "use strict";
+
+// =========================================================================
+// PASTE YOUR SUPABASE URL & ANON KEY HERE (from Supabase > Settings > Data API)
+// =========================================================================
+const SUPABASE_URL = "YOUR_SUPABASE_URL";
+const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
 
 const $ = (id) => document.getElementById(id);
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -138,28 +150,21 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
 };
 
-// Connect to public Gun.js relay network so artworks and accounts sync across ALL devices & browsers
-const gun = Gun({
-  peers: [
-    "https://gun-manhattan.herokuapp.com/gun",
-    "https://peer.wallie.io/gun",
-    "https://relay.peer.ooo/gun",
-    "https://gun-us.herokuapp.com/gun"
-  ]
-});
-const appNode = gun.get("inkr_global_gallery_v2");
-const usersNode = appNode.get("users");
-const worksNode = appNode.get("works");
+const isConfigured = SUPABASE_URL.startsWith("https://") && SUPABASE_ANON_KEY.length > 20;
+const sb = isConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
-let usersMap = store.get("inkr.users", {});
-let itemsMap = new Map();
-(store.get("inkr.items", []) || []).forEach((it) => { if (it && it.id) itemsMap.set(it.id, it); });
-let deletedSet = new Set(store.get("inkr.deleted", []));
-
+let uploads = [];
+let loading = true;
 let session = store.get("inkr.session", null);
 let filter = "all";
 let authMode = "in";
 let current = null;
+
+function setStatus(text, ok) {
+  const el = $("dbStatus");
+  el.textContent = text;
+  el.className = "status " + (ok ? "ok" : "bad");
+}
 
 async function hash(t) {
   if (!(window.crypto && crypto.subtle)) return btoa(unescape(encodeURIComponent(t)));
@@ -167,59 +172,31 @@ async function hash(t) {
   return Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
-function persistLocal() {
-  store.set("inkr.users", usersMap);
-  const arr = Array.from(itemsMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  store.set("inkr.items", arr);
-}
-
-// Re-broadcast locally cached items & users when connecting so every peer receives them
-function rebroadcastLocal() {
-  Object.keys(usersMap).forEach((email) => {
-    usersNode.get(btoa(email)).put({ email, h: usersMap[email].h, createdAt: usersMap[email].createdAt || Date.now() });
-  });
-  itemsMap.forEach((it) => {
-    if (!deletedSet.has(it.id)) {
-      worksNode.get(it.id).put({ payload: JSON.stringify(it) });
-    }
-  });
-}
-
-// Listen in real time for users created on ANY device
-usersNode.map().on((data, key) => {
-  if (!data || !data.email || !data.h) return;
-  const email = String(data.email).toLowerCase();
-  if (!usersMap[email]) {
-    usersMap[email] = { h: data.h, createdAt: data.createdAt || Date.now() };
-    store.set("inkr.users", usersMap);
-  }
-});
-
-// Listen in real time for artworks uploaded or deleted on ANY device
-worksNode.map().on((data, id) => {
-  if (!data) return;
-  if (data.deleted) {
-    deletedSet.add(id);
-    store.set("inkr.deleted", Array.from(deletedSet));
-    if (itemsMap.delete(id)) {
-      persistLocal();
-      paint();
-    }
+// --- Load Gallery from Cloud Database ---
+async function loadGallery() {
+  if (!sb) {
+    loading = false;
+    setStatus("Setup needed", false);
+    $("out").innerHTML = '<div class="empty">Paste your <b>SUPABASE_URL</b> and <b>SUPABASE_ANON_KEY</b> into the script to connect your gallery.</div>';
     return;
   }
-  if (!data.payload || deletedSet.has(id)) return;
-  try {
-    const it = JSON.parse(data.payload);
-    if (it && it.id && Array.isArray(it.pages) && it.pages.length) {
-      const existing = itemsMap.get(it.id);
-      if (!existing || existing.createdAt !== it.createdAt) {
-        itemsMap.set(it.id, it);
-        persistLocal();
-        paint();
-      }
-    }
-  } catch {}
-});
+
+  const { data, error } = await sb
+    .from("inkr_works")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  loading = false;
+  if (error) {
+    setStatus("DB Error", false);
+    $("out").innerHTML = `<div class="empty">Database error: ${esc(error.message)}</div>`;
+    return;
+  }
+
+  uploads = data || [];
+  setStatus(`Live · ${uploads.length} works`, true);
+  paint();
+}
 
 // --- Authentication ---
 function setAuthMode(m) {
@@ -238,27 +215,10 @@ function openAuth(m) {
 $("authSwap").onclick = () => setAuthMode(authMode === "in" ? "up" : "in");
 $("authCancel").onclick = () => $("authDlg").close();
 
-function fetchRemoteUser(email) {
-  return new Promise((resolve) => {
-    let done = false;
-    const timer = setTimeout(() => { if (!done) { done = true; resolve(usersMap[email] || null); } }, 1200);
-    usersNode.get(btoa(email)).once((data) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      if (data && data.h) {
-        usersMap[email] = { h: data.h, createdAt: data.createdAt || Date.now() };
-        store.set("inkr.users", usersMap);
-        resolve(usersMap[email]);
-      } else {
-        resolve(usersMap[email] || null);
-      }
-    });
-  });
-}
-
 $("authForm").onsubmit = async (e) => {
   e.preventDefault();
+  if (!sb) { $("authErr").textContent = "Configure SUPABASE_URL and SUPABASE_ANON_KEY first."; return; }
+
   const email = $("em").value.trim().toLowerCase();
   const pw = $("pw").value;
   if (!/^\S+@\S+\.\S+$/.test(email)) { $("authErr").textContent = "Enter a valid email address."; return; }
@@ -269,24 +229,30 @@ $("authForm").onsubmit = async (e) => {
   $("authErr").textContent = "";
 
   try {
-    const h = await hash(pw);
-    const existing = await fetchRemoteUser(email);
+    const pw_hash = await hash(pw);
+    const { data: existing, error: selErr } = await sb
+      .from("inkr_users")
+      .select("email, pw_hash")
+      .eq("email", email)
+      .maybeSingle();
+
+    if (selErr) { $("authErr").textContent = selErr.message; return; }
 
     if (authMode === "up") {
       if (existing) {
         $("authErr").textContent = "That email already has an account. Sign in instead.";
         return;
       }
-      const rec = { email, h, createdAt: Date.now() };
-      usersMap[email] = rec;
-      store.set("inkr.users", usersMap);
-      usersNode.get(btoa(email)).put(rec);
+      const { error: insErr } = await sb
+        .from("inkr_users")
+        .insert({ email, pw_hash, created_at: Date.now() });
+      if (insErr) { $("authErr").textContent = insErr.message; return; }
     } else {
       if (!existing) {
         $("authErr").textContent = "No account found with this email. Click 'Create an account' below.";
         return;
       }
-      if (existing.h !== h) {
+      if (existing.pw_hash !== pw_hash) {
         $("authErr").textContent = "Incorrect password.";
         return;
       }
@@ -341,7 +307,8 @@ function paint() {
   $("upBtn").hidden = !session;
   paintFilters();
 
-  const uploads = Array.from(itemsMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  if (loading) return;
+
   let html = "";
   if (!uploads.length) {
     html = `<div class="empty">No work yet. ${session ? "Press Upload to share the first piece." : "Sign in to upload the first piece."}</div>`;
@@ -363,7 +330,7 @@ function paint() {
 
 // --- Reader & Delete ---
 function openItem(id) {
-  const it = itemsMap.get(id);
+  const it = uploads.find((i) => i.id === id);
   if (!it) return;
   if (it.locked && !session) { openAuth("in"); return; }
   current = it;
@@ -377,16 +344,17 @@ function openItem(id) {
 }
 $("vClose").onclick = () => $("viewDlg").close();
 
-$("delBtn").onclick = () => {
-  if (!current || !session) return;
-  const delId = current.id;
-  deletedSet.add(delId);
-  store.set("inkr.deleted", Array.from(deletedSet));
-  itemsMap.delete(delId);
-  persistLocal();
-  worksNode.get(delId).put({ deleted: true, payload: "" });
-  $("viewDlg").close();
-  paint();
+$("delBtn").onclick = async () => {
+  if (!current || !session || !sb) return;
+  $("delBtn").disabled = true;
+  try {
+    const { error } = await sb.from("inkr_works").delete().eq("id", current.id);
+    if (error) { alert("Delete failed: " + error.message); return; }
+    $("viewDlg").close();
+    await loadGallery();
+  } finally {
+    $("delBtn").disabled = false;
+  }
 };
 
 // --- Upload ---
@@ -398,7 +366,7 @@ $("upBtn").onclick = () => {
 };
 $("upCancel").onclick = () => $("upDlg").close();
 
-function shrink(file, max = 850, quality = 0.7) {
+function shrink(file, max = 1100, quality = 0.78) {
   return new Promise((res, rej) => {
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
@@ -420,7 +388,7 @@ function shrink(file, max = 850, quality = 0.7) {
 
 $("upForm").onsubmit = async (e) => {
   e.preventDefault();
-  if (!session) return;
+  if (!session || !sb) return;
   const title = $("ut").value.trim();
   const artist = $("ua").value.trim();
   const files = Array.from($("uf").files);
@@ -438,7 +406,8 @@ $("upForm").onsubmit = async (e) => {
     for (let i = 0; i < files.length; i++) {
       pages.push(await shrink(files[i]));
     }
-    const it = {
+
+    const row = {
       id: "u" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
       title,
       artist,
@@ -446,19 +415,19 @@ $("upForm").onsubmit = async (e) => {
       locked: $("ul").checked,
       owner: session.email,
       pages,
-      createdAt: Date.now()
+      created_at: Date.now()
     };
 
-    itemsMap.set(it.id, it);
-    persistLocal();
-
-    // Broadcast artwork to all connected devices globally
-    worksNode.get(it.id).put({ deleted: false, payload: JSON.stringify(it) });
+    const { error } = await sb.from("inkr_works").insert(row);
+    if (error) {
+      $("upErr").textContent = "Upload failed: " + error.message;
+      return;
+    }
 
     $("upDlg").close();
     ["ut", "ua", "uf"].forEach((k) => { $(k).value = ""; });
     $("ul").checked = false;
-    paint();
+    await loadGallery();
   } catch (err) {
     $("upErr").textContent = "One of the files could not be read as an image.";
   } finally {
@@ -467,15 +436,22 @@ $("upForm").onsubmit = async (e) => {
   }
 };
 
-// Backdrop click to close dialogs
+// Backdrop click to close modals
 ["authDlg", "upDlg", "viewDlg"].forEach((id) => {
   $(id).addEventListener("click", (e) => {
     if (e.target === $(id)) $(id).close();
   });
 });
 
+// Initialize & keep synced across devices
 paint();
-rebroadcastLocal();
+loadGallery();
+if (sb) {
+  sb.channel("inkr-live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "inkr_works" }, () => loadGallery())
+    .subscribe();
+  setInterval(loadGallery, 15000);
+}
 </script>
 </body>
 </html>
